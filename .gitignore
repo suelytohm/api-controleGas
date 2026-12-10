@@ -15,3 +15,6 @@ node_modules
 
 #!.yarn/cache
 .pnp.*
+
+# Variáveis de ambiente (credenciais do Supabase etc.)
+.env
