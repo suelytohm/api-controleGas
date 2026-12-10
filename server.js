@@ -20,7 +20,19 @@ app.get('/distribuidoras', async (req, res) => {
   const { data, error } = await supabase.from('distribuidoras').select('*').order('id');
 
   if (error) {
-    return res.status(500).json({ erro: error.message });
+    // return res.status(500).json({ erro: error.message });
+
+    catch (error) {
+      console.error('Erro na requisição:', error);
+      console.error('Causa original:', error.cause);
+      console.error('Código:', error.cause?.code);
+
+      return res.status(500).json({
+        erro: error.message,
+        causa: error.cause?.message,
+        codigo: error.cause?.code
+      });
+    }
   }
 
   res.json(data.map(formatoAntigo));
