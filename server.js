@@ -17,12 +17,11 @@ const formatoAntigo = (linha) => ({
 });
 
 app.get('/distribuidoras', async (req, res) => {
-  const { data, error } = await supabase.from('distribuidoras').select('*').order('id');
 
-  if (error) {
+  const { data, error } = await supabase.from('distribuidoras').select('*').order('id');
     // return res.status(500).json({ erro: error.message });
 
-    catch (error) {
+    if (error) {
       console.error('Erro na requisição:', error);
       console.error('Causa original:', error.cause);
       console.error('Código:', error.cause?.code);
@@ -32,10 +31,9 @@ app.get('/distribuidoras', async (req, res) => {
         causa: error.cause?.message,
         codigo: error.cause?.code
       });
+    } else {
+      res.json(data.map(formatoAntigo));
     }
-  }
-
-  res.json(data.map(formatoAntigo));
 });
 
 app.get('/distribuidoras/filtro', async (req, res) => {
