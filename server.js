@@ -27,9 +27,7 @@ app.get('/distribuidoras', async (req, res) => {
       console.error('Código:', error.cause?.code);
 
       return res.status(500).json({
-        erro: error.message,
-        causa: error.cause?.message,
-        codigo: error.cause?.code
+        erro: error
       });
     } else {
       res.json(data.map(formatoAntigo));
