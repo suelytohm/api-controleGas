@@ -1,10 +1,16 @@
 const express = require('express');
+const swaggerUi = require('swagger-ui-express');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const supabase = require('./supabaseClient');
+const swaggerSpec = require('./swagger');
+const { autenticar, exigirAdmin } = require('./middlewares/auth');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 const formatoAntigo = (linha) => ({
   id: linha.id,
@@ -16,6 +22,36 @@ const formatoAntigo = (linha) => ({
   whatsappLink: linha.whatsapp_link,
 });
 
+/**
+ * @openapi
+ * /distribuidoras:
+ *   get:
+ *     summary: Lista todas as distribuidoras
+ *     tags: [Distribuidoras]
+ *     responses:
+ *       200:
+ *         description: Lista de distribuidoras
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: array
+ *               items:
+ *                 $ref: '#/components/schemas/Distribuidora'
+ *             example:
+ *               - id: 1
+ *                 nome: Gás Rápido
+ *                 cnpj: "12345678000199"
+ *                 cidade: São Paulo
+ *                 estado: SP
+ *                 whatsapp: "5511999999999"
+ *                 whatsappLink: https://wa.me/5511999999999
+ *       500:
+ *         description: Erro ao consultar as distribuidoras
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ */
 app.get('/distribuidoras', async (req, res) => {
 
   const { data, error } = await supabase.from('distribuidoras').select('*').order('id');
@@ -34,28 +70,246 @@ app.get('/distribuidoras', async (req, res) => {
     }
 });
 
+/**
+ * @openapi
+ * /distribuidoras/filtro:
+ *   get:
+ *     summary: Lista revendedores de GLP (base ANP) filtrando por estado e/ou cidade
+ *     tags: [Distribuidoras]
+ *     parameters:
+ *       - in: query
+ *         name: estado
+ *         schema:
+ *           type: string
+ *         example: PE
+ *         description: Sigla do estado/UF (busca parcial, sem distinção de caixa)
+ *       - in: query
+ *         name: cidade
+ *         schema:
+ *           type: string
+ *         example: ARCOVERDE
+ *         description: Nome do município (busca parcial, sem distinção de caixa)
+ *     responses:
+ *       200:
+ *         description: Lista de revendedores filtrados, com contato (telefone/email) quando disponível
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: array
+ *               items:
+ *                 $ref: '#/components/schemas/Revendedor'
+ *       500:
+ *         description: Erro ao consultar os revendedores
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ */
 app.get('/distribuidoras/filtro', async (req, res) => {
   const { estado, cidade } = req.query;
 
-  let query = supabase.from('distribuidoras').select('*').order('id');
+  const revendedores = [];
+  let desde = 0;
 
-  if (estado) {
-    query = query.ilike('estado', estado);
+  while (true) {
+    let query = supabase.from('anp_revendedores_glp').select('*').order('id').range(desde, desde + 999);
+
+    if (estado) {
+      query = query.ilike('uf', estado);
+    }
+    if (cidade) {
+      query = query.ilike('municipio', cidade);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      return res.status(500).json({ erro: error.message });
+    }
+
+    revendedores.push(...data);
+    if (data.length < 1000) break;
+    desde += 1000;
   }
-  if (cidade) {
-    query = query.ilike('cidade', cidade);
+
+  const cnpjs = [...new Set(revendedores.map((revendedor) => revendedor.cnpj))];
+  const contatosPorCnpj = new Map();
+
+  for (let i = 0; i < cnpjs.length; i += 500) {
+    const lote = cnpjs.slice(i, i + 500);
+    const { data: contatos, error: erroContatos } = await supabase
+      .from('contatos_cnpj')
+      .select('cnpj, telefone, email, nome_fantasia')
+      .in('cnpj', lote);
+
+    if (erroContatos) {
+      return res.status(500).json({ erro: erroContatos.message });
+    }
+
+    contatos.forEach((contato) => contatosPorCnpj.set(contato.cnpj, contato));
   }
 
-  const { data, error } = await query;
+  const resultado = revendedores.map((revendedor) => {
+    const contato = contatosPorCnpj.get(revendedor.cnpj) ?? {};
 
-  if (error) {
-    return res.status(500).json({ erro: error.message });
-  }
+    return {
+      id: revendedor.id,
+      cnpj: revendedor.cnpj,
+      razaoSocial: revendedor.razao_social,
+      nomeFantasia: contato.nome_fantasia ?? null,
+      cidade: revendedor.municipio,
+      estado: revendedor.uf,
+      endereco: revendedor.endereco,
+      bairro: revendedor.bairro,
+      cep: revendedor.cep,
+      distribuidora: revendedor.distribuidora,
+      telefone: contato.telefone ?? null,
+      email: contato.email ?? null,
+    };
+  });
 
-  res.json(data.map(formatoAntigo));
+  res.json(resultado);
 });
 
-app.post('/distribuidoras', async (req, res) => {
+/**
+ * @openapi
+ * /login:
+ *   post:
+ *     summary: Autentica um usuário e retorna um token JWT
+ *     tags: [Autenticação]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [email, password]
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 example: admin@exemplo.com
+ *               password:
+ *                 type: string
+ *                 example: suaSenha123
+ *     responses:
+ *       200:
+ *         description: Login realizado com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 token:
+ *                   type: string
+ *             example:
+ *               token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+ *       400:
+ *         description: Campos obrigatórios não informados
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ *       401:
+ *         description: Credenciais inválidas
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ */
+app.post('/login', async (req, res) => {
+  const { email, password } = req.body;
+
+  if (!email || !password) {
+    return res.status(400).json({ erro: 'Os campos email e password são obrigatórios.' });
+  }
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('*')
+    .eq('email', email)
+    .single();
+
+  if (error || !user) {
+    return res.status(401).json({ erro: 'Credenciais inválidas.' });
+  }
+
+  const senhaValida = await bcrypt.compare(password, user.password_hash);
+
+  if (!senhaValida) {
+    return res.status(401).json({ erro: 'Credenciais inválidas.' });
+  }
+
+  const token = jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, {
+    expiresIn: '1d',
+  });
+
+  res.json({ token });
+});
+
+/**
+ * @openapi
+ * /distribuidoras:
+ *   post:
+ *     summary: Cadastra uma nova distribuidora (requer autenticação de administrador)
+ *     tags: [Distribuidoras]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [nome, cnpj, cidade, estado, whatsapp]
+ *             properties:
+ *               nome:
+ *                 type: string
+ *                 example: Gás Rápido
+ *               cnpj:
+ *                 type: string
+ *                 example: "12345678000199"
+ *               cidade:
+ *                 type: string
+ *                 example: São Paulo
+ *               estado:
+ *                 type: string
+ *                 example: SP
+ *               whatsapp:
+ *                 type: string
+ *                 example: "5511999999999"
+ *     responses:
+ *       201:
+ *         description: Distribuidora criada com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Distribuidora'
+ *       400:
+ *         description: Campos obrigatórios não informados
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ *       401:
+ *         description: Token não informado ou inválido
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ *       403:
+ *         description: Usuário autenticado não é administrador
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ *       500:
+ *         description: Erro ao cadastrar a distribuidora
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ */
+app.post('/distribuidoras', autenticar, exigirAdmin, async (req, res) => {
   const { nome, cnpj, cidade, estado, whatsapp } = req.body;
 
   if (!nome || !cnpj || !cidade || !estado || !whatsapp) {
