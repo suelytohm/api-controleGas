@@ -22,6 +22,20 @@ const formatoAntigo = (linha) => ({
   whatsappLink: linha.whatsapp_link,
 });
 
+const montarWhatsapp = (telefoneBruto) => {
+  if (!telefoneBruto) {
+    return { whatsapp: null, whatsappLink: null };
+  }
+
+  const digitos = telefoneBruto.replace(/\D/g, '');
+  if (!digitos) {
+    return { whatsapp: null, whatsappLink: null };
+  }
+
+  const numero = digitos.startsWith('55') ? digitos : `55${digitos}`;
+  return { whatsapp: numero, whatsappLink: `https://wa.me/${numero}` };
+};
+
 /**
  * @openapi
  * /distribuidoras:
@@ -170,18 +184,24 @@ app.get('/distribuidoras/filtro', async (req, res) => {
     .filter((revendedor) => !ocultosSet.has(revendedor.cnpj))
     .map((revendedor) => {
       const contato = contatosPorCnpj.get(revendedor.cnpj) ?? {};
+      const razaoSocial = revendedor.razao_social;
+      const nomeFantasia = contato.nome_fantasia ?? null;
+      const { whatsapp, whatsappLink } = montarWhatsapp(contato.telefone);
 
       return {
         id: revendedor.id,
         cnpj: revendedor.cnpj,
-        razaoSocial: revendedor.razao_social,
-        nomeFantasia: contato.nome_fantasia ?? null,
+        nome: nomeFantasia || razaoSocial,
+        razaoSocial,
+        nomeFantasia,
         cidade: revendedor.municipio,
         estado: revendedor.uf,
         endereco: revendedor.endereco,
         bairro: revendedor.bairro,
         cep: revendedor.cep,
         distribuidora: revendedor.distribuidora,
+        whatsapp,
+        whatsappLink,
         telefone: contato.telefone ?? null,
         email: contato.email ?? null,
       };

@@ -35,6 +35,7 @@ const options = {
           properties: {
             id: { type: 'integer', example: 1 },
             cnpj: { type: 'string', example: '12345678000199' },
+            nome: { type: 'string', example: 'PARAIBA GAS' },
             razaoSocial: { type: 'string', example: 'RITA SAMPAIO LEITE' },
             nomeFantasia: { type: 'string', nullable: true, example: 'PARAIBA GAS' },
             cidade: { type: 'string', example: 'ARCOVERDE' },
@@ -43,6 +44,8 @@ const options = {
             bairro: { type: 'string', example: 'BOA VISTA' },
             cep: { type: 'string', example: '56519100' },
             distribuidora: { type: 'string', example: 'LIQUIGAS' },
+            whatsapp: { type: 'string', nullable: true, example: '5587991946300' },
+            whatsappLink: { type: 'string', nullable: true, example: 'https://wa.me/5587991946300' },
             telefone: { type: 'string', nullable: true, example: '(87) 91946300' },
             email: { type: 'string', nullable: true, example: 'contato@exemplo.com' },
           },
