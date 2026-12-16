@@ -149,26 +149,128 @@ app.get('/distribuidoras/filtro', async (req, res) => {
     contatos.forEach((contato) => contatosPorCnpj.set(contato.cnpj, contato));
   }
 
-  const resultado = revendedores.map((revendedor) => {
-    const contato = contatosPorCnpj.get(revendedor.cnpj) ?? {};
+  const ocultosSet = new Set();
 
-    return {
-      id: revendedor.id,
-      cnpj: revendedor.cnpj,
-      razaoSocial: revendedor.razao_social,
-      nomeFantasia: contato.nome_fantasia ?? null,
-      cidade: revendedor.municipio,
-      estado: revendedor.uf,
-      endereco: revendedor.endereco,
-      bairro: revendedor.bairro,
-      cep: revendedor.cep,
-      distribuidora: revendedor.distribuidora,
-      telefone: contato.telefone ?? null,
-      email: contato.email ?? null,
-    };
-  });
+  for (let i = 0; i < cnpjs.length; i += 500) {
+    const lote = cnpjs.slice(i, i + 500);
+    const { data: visibilidades, error: erroVisibilidade } = await supabase
+      .from('visibilidade_app')
+      .select('cnpj')
+      .eq('exibir_no_app', false)
+      .in('cnpj', lote);
+
+    if (erroVisibilidade) {
+      return res.status(500).json({ erro: erroVisibilidade.message });
+    }
+
+    visibilidades.forEach((registro) => ocultosSet.add(registro.cnpj));
+  }
+
+  const resultado = revendedores
+    .filter((revendedor) => !ocultosSet.has(revendedor.cnpj))
+    .map((revendedor) => {
+      const contato = contatosPorCnpj.get(revendedor.cnpj) ?? {};
+
+      return {
+        id: revendedor.id,
+        cnpj: revendedor.cnpj,
+        razaoSocial: revendedor.razao_social,
+        nomeFantasia: contato.nome_fantasia ?? null,
+        cidade: revendedor.municipio,
+        estado: revendedor.uf,
+        endereco: revendedor.endereco,
+        bairro: revendedor.bairro,
+        cep: revendedor.cep,
+        distribuidora: revendedor.distribuidora,
+        telefone: contato.telefone ?? null,
+        email: contato.email ?? null,
+      };
+    });
 
   res.json(resultado);
+});
+
+/**
+ * @openapi
+ * /distribuidoras/{cnpj}/exibicao:
+ *   patch:
+ *     summary: Define se um revendedor deve ser exibido no aplicativo (requer autenticação de administrador)
+ *     tags: [Distribuidoras]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: cnpj
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: "12345678000199"
+ *         description: CNPJ do revendedor
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [exibir]
+ *             properties:
+ *               exibir:
+ *                 type: boolean
+ *                 example: false
+ *     responses:
+ *       200:
+ *         description: Visibilidade atualizada com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 cnpj:
+ *                   type: string
+ *                 exibirNoApp:
+ *                   type: boolean
+ *       400:
+ *         description: Campo exibir não informado ou inválido
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ *       401:
+ *         description: Token não informado ou inválido
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ *       403:
+ *         description: Usuário autenticado não é administrador
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ *       500:
+ *         description: Erro ao atualizar a visibilidade
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ */
+app.patch('/distribuidoras/:cnpj/exibicao', autenticar, exigirAdmin, async (req, res) => {
+  const { cnpj } = req.params;
+  const { exibir } = req.body;
+
+  if (typeof exibir !== 'boolean') {
+    return res.status(400).json({ erro: 'O campo exibir é obrigatório e deve ser um booleano.' });
+  }
+
+  const { error } = await supabase
+    .from('visibilidade_app')
+    .upsert({ cnpj, exibir_no_app: exibir, atualizado_em: new Date().toISOString() }, { onConflict: 'cnpj' });
+
+  if (error) {
+    return res.status(500).json({ erro: error.message });
+  }
+
+  res.json({ cnpj, exibirNoApp: exibir });
 });
 
 /**
