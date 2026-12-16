@@ -30,6 +30,23 @@ const options = {
             whatsappLink: { type: 'string', example: 'https://wa.me/5511999999999' },
           },
         },
+        Revendedor: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', example: 1 },
+            cnpj: { type: 'string', example: '12345678000199' },
+            razaoSocial: { type: 'string', example: 'RITA SAMPAIO LEITE' },
+            nomeFantasia: { type: 'string', nullable: true, example: 'PARAIBA GAS' },
+            cidade: { type: 'string', example: 'ARCOVERDE' },
+            estado: { type: 'string', example: 'PE' },
+            endereco: { type: 'string', example: 'RUA JOAQUIM TENORIO CAVALCANTE DE MELO' },
+            bairro: { type: 'string', example: 'BOA VISTA' },
+            cep: { type: 'string', example: '56519100' },
+            distribuidora: { type: 'string', example: 'LIQUIGAS' },
+            telefone: { type: 'string', nullable: true, example: '(87) 91946300' },
+            email: { type: 'string', nullable: true, example: 'contato@exemplo.com' },
+          },
+        },
         Erro: {
           type: 'object',
           properties: {

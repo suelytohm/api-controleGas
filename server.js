@@ -70,25 +70,105 @@ app.get('/distribuidoras', async (req, res) => {
     }
 });
 
+/**
+ * @openapi
+ * /distribuidoras/filtro:
+ *   get:
+ *     summary: Lista revendedores de GLP (base ANP) filtrando por estado e/ou cidade
+ *     tags: [Distribuidoras]
+ *     parameters:
+ *       - in: query
+ *         name: estado
+ *         schema:
+ *           type: string
+ *         example: PE
+ *         description: Sigla do estado/UF (busca parcial, sem distinção de caixa)
+ *       - in: query
+ *         name: cidade
+ *         schema:
+ *           type: string
+ *         example: ARCOVERDE
+ *         description: Nome do município (busca parcial, sem distinção de caixa)
+ *     responses:
+ *       200:
+ *         description: Lista de revendedores filtrados, com contato (telefone/email) quando disponível
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: array
+ *               items:
+ *                 $ref: '#/components/schemas/Revendedor'
+ *       500:
+ *         description: Erro ao consultar os revendedores
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Erro'
+ */
 app.get('/distribuidoras/filtro', async (req, res) => {
   const { estado, cidade } = req.query;
 
-  let query = supabase.from('distribuidoras').select('*').order('id');
+  const revendedores = [];
+  let desde = 0;
 
-  if (estado) {
-    query = query.ilike('estado', estado);
+  while (true) {
+    let query = supabase.from('anp_revendedores_glp').select('*').order('id').range(desde, desde + 999);
+
+    if (estado) {
+      query = query.ilike('uf', estado);
+    }
+    if (cidade) {
+      query = query.ilike('municipio', cidade);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      return res.status(500).json({ erro: error.message });
+    }
+
+    revendedores.push(...data);
+    if (data.length < 1000) break;
+    desde += 1000;
   }
-  if (cidade) {
-    query = query.ilike('cidade', cidade);
+
+  const cnpjs = [...new Set(revendedores.map((revendedor) => revendedor.cnpj))];
+  const contatosPorCnpj = new Map();
+
+  for (let i = 0; i < cnpjs.length; i += 500) {
+    const lote = cnpjs.slice(i, i + 500);
+    const { data: contatos, error: erroContatos } = await supabase
+      .from('contatos_cnpj')
+      .select('cnpj, telefone, email, nome_fantasia')
+      .in('cnpj', lote);
+
+    if (erroContatos) {
+      return res.status(500).json({ erro: erroContatos.message });
+    }
+
+    contatos.forEach((contato) => contatosPorCnpj.set(contato.cnpj, contato));
   }
 
-  const { data, error } = await query;
+  const resultado = revendedores.map((revendedor) => {
+    const contato = contatosPorCnpj.get(revendedor.cnpj) ?? {};
 
-  if (error) {
-    return res.status(500).json({ erro: error.message });
-  }
+    return {
+      id: revendedor.id,
+      cnpj: revendedor.cnpj,
+      razaoSocial: revendedor.razao_social,
+      nomeFantasia: contato.nome_fantasia ?? null,
+      cidade: revendedor.municipio,
+      estado: revendedor.uf,
+      endereco: revendedor.endereco,
+      bairro: revendedor.bairro,
+      cep: revendedor.cep,
+      distribuidora: revendedor.distribuidora,
+      telefone: contato.telefone ?? null,
+      email: contato.email ?? null,
+    };
+  });
 
-  res.json(data.map(formatoAntigo));
+  res.json(resultado);
 });
 
 /**
